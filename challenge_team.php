@@ -2,6 +2,7 @@
 require_once 'session_config.php';
 if (session_status() === PHP_SESSION_NONE) { session_start(); }
 require_once 'db.php';
+require_once 'csrf_helper.php';
 require_once 'logo_helper.php';
 if (!isset($_SESSION['user_id'])) { header("Location: login.php"); exit; }
 $user_id = $_SESSION['user_id'];
@@ -81,7 +82,6 @@ try {
         WHERE u.current_role IN ('Player','Owner') AND u.status = 'Active' AND u.id != ?
         GROUP BY u.id, u.name, u.city, u.profile_picture
         ORDER BY won DESC, played DESC, u.name ASC
-        LIMIT 100
     ");
     $stmt->execute([$user_id]);
     $raw_users = $stmt->fetchAll();
@@ -268,7 +268,13 @@ body { font-family:'Inter',sans-serif; background:#f8fafc; }
     <div class="flex items-center justify-between mb-4">
       <div>
         <h1 class="text-2xl font-bold text-slate-900">Challenge a Team</h1>
-        <p class="text-sm text-slate-500 mt-1">Find and invite a specific team to your slot</p>
+        <p class="text-sm text-slate-500 mt-1">
+          <?php if ($has_context): ?>
+            Select a team to challenge for your chosen slot, then proceed to checkout
+          <?php else: ?>
+            Select a team to challenge — next, choose a ground, time slot, and checkout
+          <?php endif; ?>
+        </p>
       </div>
       <?php if ($has_context): ?>
       <a href="book_slot.php?ground=<?php echo $ctx_ground_id; ?>&date=<?php echo $ctx_date; ?>" class="text-xs text-slate-500 hover:text-slate-700 flex items-center gap-1">
@@ -318,11 +324,15 @@ body { font-family:'Inter',sans-serif; background:#f8fafc; }
     </div>
     <?php else: ?>
     <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" id="teams-grid">
-      <?php foreach ($teams as $team): ?>
+      <?php foreach ($teams as $team):
+        $team_target_url = $has_context
+          ? ('checkout.php?ground_id=' . intval($ctx_ground_id) . '&date=' . urlencode($ctx_date) . '&hours=' . intval($ctx_hour) . '&type=team_challenge&challenged_user_id=' . intval($team['id']))
+          : ('explore.php?challenge_team_id=' . intval($team['id']));
+      ?>
       <div class="team-card flex flex-col justify-between"
            data-name="<?php echo htmlspecialchars(strtolower($team['name']), ENT_QUOTES, 'UTF-8'); ?>"
            data-city="<?php echo htmlspecialchars(strtolower($team['city']), ENT_QUOTES, 'UTF-8'); ?>"
-           onclick="openChallengeModal(<?php echo $team['id']; ?>, <?php echo json_encode($team['name']); ?>, <?php echo json_encode($team['city']); ?>)">
+           onclick="openChallengeModal(<?php echo intval($team['id']); ?>)">
 
         <div>
           <!-- Player Info (Rating removed) -->
@@ -360,12 +370,13 @@ body { font-family:'Inter',sans-serif; background:#f8fafc; }
           </div>
         </div>
 
-        <!-- Action: Challenge Button (Football badge removed) -->
+        <!-- Action: Challenge Button -->
         <div>
-          <button class="w-full bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 active:from-orange-700 active:to-amber-700 text-white text-xs font-bold py-2.5 px-4 rounded-xl transition-all shadow-sm flex items-center justify-center gap-1.5"
-                  onclick="event.stopPropagation();openChallengeModal(<?php echo $team['id']; ?>, <?php echo json_encode($team['name']); ?>, <?php echo json_encode($team['city']); ?>)">
-             Challenge Player
-          </button>
+          <a href="<?php echo htmlspecialchars($team_target_url, ENT_QUOTES, 'UTF-8'); ?>"
+             onclick="event.stopPropagation();"
+             class="w-full bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 active:from-orange-700 active:to-amber-700 text-white text-xs font-bold py-2.5 px-4 rounded-xl transition-all shadow-sm flex items-center justify-center gap-1.5">
+             <span><?php echo $has_context ? 'Proceed to Checkout →' : 'Challenge Team →'; ?></span>
+          </a>
         </div>
       </div>
       <?php endforeach; ?>
@@ -533,13 +544,17 @@ function selectCTPaymentMethod(method) {
   }
 }
 
-function openChallengeModal(id, name, city) {
-  selectedTeamId   = id;
-  selectedTeamName = name;
-  document.getElementById('m-team-name').textContent = name;
-  document.getElementById('m-team-city').textContent  = city;
-  selectCTPaymentMethod('wallet');
-  document.getElementById('challenge-overlay').classList.add('open');
+function openChallengeModal(id) {
+  if (!HAS_CONTEXT) {
+    // Flow 1: Team Challenge tab -> Ground page -> Slot page -> Checkout
+    window.location.href = 'explore.php?challenge_team_id=' + encodeURIComponent(id);
+    return;
+  }
+  // If slot context is already present, proceed directly to checkout with team selected
+  window.location.href = 'checkout.php?ground_id=' + encodeURIComponent(CTX.ground_id)
+    + '&date=' + encodeURIComponent(CTX.date)
+    + '&hours=' + encodeURIComponent(CTX.hour)
+    + '&type=team_challenge&challenged_user_id=' + encodeURIComponent(id);
 }
 function closeChModal() {
   document.getElementById('challenge-overlay').classList.remove('open');

@@ -108,6 +108,20 @@ try {
             throw new Exception('Invalid booking parameters.');
         }
 
+        if (!in_array($booking_type, ['direct', 'open_challenge', 'team_challenge'])) {
+            throw new Exception('Invalid booking type.');
+        }
+        if ($booking_type === 'team_challenge') {
+            if ($challenged_user_id <= 0 || $challenged_user_id === $user_id) {
+                throw new Exception('Please select a valid opponent team to challenge.');
+            }
+            $oppStmt = $pdo->prepare("SELECT id FROM users WHERE id = ? AND status = 'Active' AND current_role IN ('Player', 'Owner')");
+            $oppStmt->execute([$challenged_user_id]);
+            if (!$oppStmt->fetch()) {
+                throw new Exception('Selected opponent team was not found or is inactive.');
+            }
+        }
+
         // Prevent booking past slots
         $currentTime = time();
         foreach ($slot_hours as $h) {

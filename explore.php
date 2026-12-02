@@ -28,6 +28,19 @@ try {
     $available_balance = 0.00;
 }
 
+// Check if user arrived in Team Challenge flow from challenge_team.php
+$challenge_team_id = intval($_GET['challenge_team_id'] ?? ($_GET['challenged_user_id'] ?? 0));
+$challenged_team = null;
+if ($challenge_team_id > 0 && $challenge_team_id !== intval($user_id)) {
+    try {
+        $ctStmt = $pdo->prepare("SELECT id, name, city FROM users WHERE id = ? AND status = 'Active' AND current_role IN ('Player', 'Owner')");
+        $ctStmt->execute([$challenge_team_id]);
+        $challenged_team = $ctStmt->fetch() ?: null;
+    } catch (Exception $e) {
+        $challenged_team = null;
+    }
+}
+
 // --- Player location: read from GET (set by client-side JS) or fall back to Karachi default ---
 $default_lat = 24.8607;
 $default_lng = 67.0011;
@@ -314,6 +327,30 @@ try {
                 </a>
             </div>
 
+            <!-- Team Challenge Flow Banner (when challenging a specific team) -->
+            <?php if ($challenged_team): ?>
+            <div class="mb-5 bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-xl p-4 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center flex-shrink-0 font-extrabold text-sm">
+                        <?php echo strtoupper(substr(trim($challenged_team['name']), 0, 2)); ?>
+                    </div>
+                    <div>
+                        <div class="text-[11px] font-bold uppercase tracking-wider text-orange-100">Team Challenge · Step 1 of 3</div>
+                        <div class="font-extrabold text-base">
+                            Challenging <?php echo htmlspecialchars($challenged_team['name']); ?>
+                            <?php if (!empty($challenged_team['city'])): ?>
+                                <span class="font-normal text-sm opacity-90">(<?php echo htmlspecialchars($challenged_team['city']); ?>)</span>
+                            <?php endif; ?>
+                        </div>
+                        <div class="text-xs text-orange-50 mt-0.5">Select a ground below to choose your date and time slot</div>
+                    </div>
+                </div>
+                <a href="explore.php" class="self-start sm:self-center text-xs font-bold bg-white/20 hover:bg-white/30 text-white px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap">
+                    Cancel Challenge
+                </a>
+            </div>
+            <?php endif; ?>
+
             <!-- Location Permission Banner (shown when using default/fallback coordinates) -->
             <?php if ($using_default_location): ?>
             <div id="locationBanner" class="mb-4 flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-sm">
@@ -328,6 +365,9 @@ try {
 
             <!-- Search, Filter & Sort Form -->
             <form id="filterForm" action="explore.php" method="GET" class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm mb-6 space-y-4">
+                <?php if ($challenged_team): ?>
+                <input type="hidden" name="challenge_team_id" value="<?php echo intval($challenged_team['id']); ?>">
+                <?php endif; ?>
                 <!-- Pass through player coordinates if we have real ones -->
                 <?php if (!$using_default_location): ?>
                 <input type="hidden" name="player_lat" value="<?php echo htmlspecialchars($player_lat); ?>">
@@ -512,10 +552,16 @@ try {
                                 </div>
 
                                 <!-- Action Buttons -->
+                                <?php
+                                    $book_url = 'book_slot.php?ground=' . intval($ground['id']);
+                                    if ($challenged_team) {
+                                        $book_url .= '&booking_type=team_challenge&challenged_user_id=' . intval($challenged_team['id']);
+                                    }
+                                ?>
                                 <div class="mt-4 flex gap-2">
-                                    <a href="book_slot.php?ground=<?php echo $ground['id']; ?>"
-                                       class="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-sm hover:shadow transition-all text-center">
-                                        Book Now
+                                    <a href="<?php echo htmlspecialchars($book_url); ?>"
+                                       class="flex-1 py-1.5 <?php echo $challenged_team ? 'bg-orange-500 hover:bg-orange-600' : 'bg-emerald-600 hover:bg-emerald-700'; ?> text-white text-xs font-semibold rounded-lg shadow-sm hover:shadow transition-all text-center">
+                                        <?php echo $challenged_team ? 'Select Ground & Pick Slot →' : 'Book Now'; ?>
                                     </a>
                                 </div>
                             </div>
