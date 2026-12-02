@@ -60,6 +60,19 @@ if (!$ground_id || !$slot_date || empty($slot_hours) || !in_array($booking_type,
     exit;
 }
 
+if ($booking_type === 'team_challenge') {
+    if ($challenged_user_id <= 0 || $challenged_user_id === $user_id) {
+        echo json_encode(['success' => false, 'message' => 'Please select a valid opponent team to challenge.']);
+        exit;
+    }
+    $oppStmt = $pdo->prepare("SELECT id FROM users WHERE id = ? AND status = 'Active' AND current_role IN ('Player', 'Owner')");
+    $oppStmt->execute([$challenged_user_id]);
+    if (!$oppStmt->fetch()) {
+        echo json_encode(['success' => false, 'message' => 'Selected opponent team was not found or is inactive.']);
+        exit;
+    }
+}
+
 try {
     // 0. Prevent booking past slots
     $currentTime = time();

@@ -20,6 +20,9 @@ $user_id = intval($_SESSION['user_id']);
 $ground_id = intval($_GET['ground_id'] ?? ($_GET['ground'] ?? ($_POST['ground_id'] ?? 0)));
 $slot_date = trim($_GET['date'] ?? ($_GET['slot_date'] ?? ($_POST['slot_date'] ?? '')));
 $booking_type = trim($_GET['type'] ?? ($_GET['booking_type'] ?? ($_POST['booking_type'] ?? 'direct')));
+if (!in_array($booking_type, ['direct', 'open_challenge', 'team_challenge'])) {
+    $booking_type = 'direct';
+}
 
 // Parse slot hours (array or comma-separated string)
 $raw_hours = $_GET['hours'] ?? ($_GET['slot_hours'] ?? ($_POST['slot_hours'] ?? ($_GET['hour'] ?? -1)));
@@ -81,19 +84,31 @@ try {
     $stmt = $pdo->prepare("
         SELECT id, name, city, current_role 
         FROM users 
-        WHERE status = 'Active' AND id != ?
-        ORDER BY name ASC 
-        LIMIT 100
+        WHERE status = 'Active' AND current_role IN ('Player', 'Owner') AND id != ?
+        ORDER BY name ASC
     ");
     $stmt->execute([$user_id]);
     $opponents = $stmt->fetchAll();
 } catch (Exception $e) { $opponents = []; }
 
-$preselected_opponent_id = intval($_GET['challenged_user_id'] ?? ($_GET['opponent_id'] ?? ($_GET['team_id'] ?? 0)));
-$prefilled_team_name = trim($_GET['challenger_team_name'] ?? '');
+$preselected_opponent_id = intval($_GET['challenged_user_id'] ?? ($_GET['opponent_id'] ?? ($_GET['team_id'] ?? ($_POST['challenged_user_id'] ?? 0))));
+$preselected_opponent = null;
+if ($preselected_opponent_id > 0) {
+    foreach ($opponents as $op) {
+        if (intval($op['id']) === $preselected_opponent_id) {
+            $preselected_opponent = $op;
+            break;
+        }
+    }
+    if (!$preselected_opponent) {
+        $preselected_opponent_id = 0;
+    }
+}
+$prefilled_team_name = trim($_GET['challenger_team_name'] ?? ($_POST['challenger_team_name'] ?? ''));
 if (empty($prefilled_team_name)) {
     $prefilled_team_name = ($currentUser['name'] ?? 'Player') . "'s Squad";
 }
+$prefilled_challenge_message = trim($_GET['challenge_message'] ?? ($_POST['challenge_message'] ?? ''));
 
 // 3. Ensure holds exist or place 10-minute hold for all requested slots
 $inClause = implode(',', array_fill(0, count($slot_hours), '?'));
@@ -260,15 +275,41 @@ $challenge_advance_amount = round($total_full_price * 0.25, 2);
         
         <h3 class="text-lg sm:text-xl font-extrabold text-slate-900 pb-3 border-b border-slate-100 flex items-center justify-between">
             <span class="flex items-center gap-2">
-                <a href="book_slot.php?ground=<?php echo $ground_id; ?>&date=<?php echo $slot_date; ?>" class="text-slate-400 hover:text-slate-700 transition-colors p-1 -ml-1 rounded-lg hover:bg-slate-100 inline-flex items-center" title="Back to Slots">
+                <?php
+                    $back_url = "book_slot.php?ground={$ground_id}&date=" . urlencode($slot_date);
+                    if ($booking_type === 'team_challenge' && $preselected_opponent_id > 0) {
+                        $back_url .= "&booking_type=team_challenge&challenged_user_id={$preselected_opponent_id}";
+                    }
+                ?>
+                <a href="<?php echo htmlspecialchars($back_url); ?>" class="text-slate-400 hover:text-slate-700 transition-colors p-1 -ml-1 rounded-lg hover:bg-slate-100 inline-flex items-center" title="Back to Slots">
                     <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
                 </a>
                 <span>Payment Summary</span>
             </span>
-            <span class="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
-                <?php echo count($slots_data); ?> Slot(s)
-            </span>
+            <div class="flex items-center gap-2">
+                <span class="text-xs font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200" id="hold-countdown-text">
+                    <?php echo floor($hold_remaining_seconds / 60) . ':' . str_pad($hold_remaining_seconds % 60, 2, '0', STR_PAD_LEFT); ?>
+                </span>
+                <span class="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+                    <?php echo count($slots_data); ?> Slot(s)
+                </span>
+            </div>
         </h3>
+
+        <!-- Venue & Slot Summary Pills -->
+        <div class="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 space-y-2 text-xs">
+            <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-slate-900 truncate"><?php echo htmlspecialchars($ground['title']); ?></span>
+                <span class="text-slate-500 font-medium whitespace-nowrap"><?php echo date('D, d M Y', strtotime($slot_date)); ?></span>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+                <?php foreach ($slots_data as $sd): ?>
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-slate-200 rounded-md text-[11px] font-semibold text-slate-700">
+                    <?php echo htmlspecialchars($sd['time_label']); ?> · <?php echo number_format($sd['price'], 0); ?> PKR
+                </span>
+                <?php endforeach; ?>
+            </div>
+        </div>
 
         <!-- Pricing Breakdown -->
         <div class="space-y-2.5 text-xs">
@@ -293,10 +334,77 @@ $challenge_advance_amount = round($total_full_price * 0.25, 2);
             </div>
         </div>
 
-        <!-- Hidden fields for challenge / payer details so JS functions remain 100% functional -->
-        <input type="hidden" id="challenger-team-name" value="<?php echo htmlspecialchars($prefilled_team_name); ?>">
-        <input type="hidden" id="challenged-user-id" value="<?php echo htmlspecialchars($preselected_opponent_id); ?>">
-        <input type="hidden" id="challenge-message" value="">
+        <!-- Team Challenge Setup Card (visible when booking_type === 'team_challenge') -->
+        <div id="team-challenge-card" class="<?php echo ($booking_type === 'team_challenge') ? '' : 'hidden'; ?> bg-orange-50/70 border border-orange-200 rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-bold uppercase tracking-wider text-orange-800 flex items-center gap-1.5">
+                    <svg class="w-4 h-4 text-orange-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                    Team Challenge Details
+                </span>
+                <span class="text-[10px] font-bold text-orange-700 bg-orange-100 px-2 py-0.5 rounded-full">25% Share</span>
+            </div>
+
+            <input type="hidden" id="challenged-user-id" value="<?php echo intval($preselected_opponent_id); ?>">
+
+            <!-- Searchable Opponent Team Dropdown -->
+            <div class="relative" id="co-team-dropdown-wrap">
+                <label class="block text-[11px] font-bold text-slate-700 mb-1">Challenged Team</label>
+                <button type="button" id="co-team-dropdown-btn" onclick="toggleCheckoutTeamDropdown()"
+                        class="w-full bg-white border border-orange-200 hover:border-orange-400 rounded-xl px-3 py-2 text-left text-xs flex items-center justify-between gap-2 focus:outline-none focus:ring-2 focus:ring-orange-400 cursor-pointer">
+                    <span id="co-team-dropdown-label" class="<?php echo $preselected_opponent ? 'font-bold text-slate-900' : 'font-semibold text-slate-500'; ?> truncate">
+                        <?php
+                            if ($preselected_opponent) {
+                                $opCity = !empty($preselected_opponent['city']) ? $preselected_opponent['city'] : 'General';
+                                echo htmlspecialchars($preselected_opponent['name'] . ' (' . $opCity . ')');
+                            } else {
+                                echo '-- Select a team to challenge --';
+                            }
+                        ?>
+                    </span>
+                    <svg id="co-team-dropdown-chevron" class="w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                </button>
+
+                <div id="co-team-dropdown-panel" class="hidden absolute left-0 right-0 z-30 mt-1 bg-white border border-orange-200 rounded-xl shadow-xl overflow-hidden">
+                    <div class="p-2 border-b border-slate-100 bg-slate-50">
+                        <div class="relative">
+                            <input type="text" id="co-team-search" placeholder="Search team by name or city…"
+                                   oninput="filterCheckoutTeams(this.value)"
+                                   class="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-orange-400">
+                            <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                        </div>
+                    </div>
+                    <div class="max-h-44 overflow-y-auto divide-y divide-slate-100">
+                        <?php foreach ($opponents as $op):
+                            $opCity = !empty($op['city']) ? $op['city'] : 'General';
+                        ?>
+                        <button type="button"
+                                class="co-team-option w-full px-3 py-2 text-left hover:bg-orange-50 transition-colors flex items-center justify-between gap-2 cursor-pointer <?php echo (intval($op['id']) === $preselected_opponent_id) ? 'bg-orange-50' : ''; ?>"
+                                data-id="<?php echo intval($op['id']); ?>"
+                                data-search="<?php echo htmlspecialchars(strtolower($op['name'] . ' ' . $opCity), ENT_QUOTES, 'UTF-8'); ?>"
+                                onclick="selectCheckoutTeam(<?php echo intval($op['id']); ?>, <?php echo htmlspecialchars(json_encode($op['name']), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($opCity), ENT_QUOTES, 'UTF-8'); ?>)">
+                            <span class="font-bold text-xs text-slate-800 truncate"><?php echo htmlspecialchars($op['name']); ?></span>
+                            <span class="text-[10px] text-slate-500 flex-shrink-0"><?php echo htmlspecialchars($opCity); ?></span>
+                        </button>
+                        <?php endforeach; ?>
+                    </div>
+                    <div id="co-team-empty" class="hidden p-3 text-center text-xs text-slate-400">No matching teams found.</div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                    <label for="challenger-team-name" class="block text-[11px] font-bold text-slate-700 mb-1">Your Squad Name</label>
+                    <input type="text" id="challenger-team-name" value="<?php echo htmlspecialchars($prefilled_team_name); ?>"
+                           class="w-full bg-white border border-orange-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400">
+                </div>
+                <div>
+                    <label for="challenge-message" class="block text-[11px] font-bold text-slate-700 mb-1">Challenge Message (optional)</label>
+                    <input type="text" id="challenge-message" maxlength="200" value="<?php echo htmlspecialchars($prefilled_challenge_message); ?>"
+                           placeholder="Game on! See you on the field"
+                           class="w-full bg-white border border-orange-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400">
+                </div>
+            </div>
+        </div>
 
         <!-- Payment Method Switcher -->
         <div class="pt-2">
@@ -881,6 +989,60 @@ function showToast(msg, type = 'info') {
     t.className = 'show ' + type;
     setTimeout(() => { t.className = t.className.replace('show', '').trim(); }, 4000);
 }
+
+// ---- Checkout Searchable Team Dropdown ----
+function toggleCheckoutTeamDropdown() {
+    const panel = document.getElementById('co-team-dropdown-panel');
+    const chev  = document.getElementById('co-team-dropdown-chevron');
+    if (!panel) return;
+    const opening = panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !opening);
+    if (chev) chev.classList.toggle('rotate-180', opening);
+    if (opening) {
+        const s = document.getElementById('co-team-search');
+        if (s) setTimeout(() => s.focus(), 40);
+    }
+}
+
+function filterCheckoutTeams(q) {
+    const query = (q || '').toLowerCase().trim();
+    const opts  = document.querySelectorAll('.co-team-option');
+    let visible = 0;
+    opts.forEach(opt => {
+        const match = (opt.dataset.search || '').includes(query);
+        opt.style.display = match ? '' : 'none';
+        if (match) visible++;
+    });
+    const emptyEl = document.getElementById('co-team-empty');
+    if (emptyEl) emptyEl.classList.toggle('hidden', visible > 0);
+}
+
+function selectCheckoutTeam(id, name, city) {
+    const hidden = document.getElementById('challenged-user-id');
+    const label  = document.getElementById('co-team-dropdown-label');
+    const panel  = document.getElementById('co-team-dropdown-panel');
+    const chev   = document.getElementById('co-team-dropdown-chevron');
+    if (hidden) hidden.value = id;
+    if (label) {
+        label.className = 'font-bold text-slate-900 truncate';
+        label.textContent = name + (city ? ' (' + city + ')' : '');
+    }
+    document.querySelectorAll('.co-team-option').forEach(opt => {
+        opt.classList.toggle('bg-orange-50', parseInt(opt.dataset.id, 10) === parseInt(id, 10));
+    });
+    if (panel) panel.classList.add('hidden');
+    if (chev) chev.classList.remove('rotate-180');
+}
+
+document.addEventListener('click', function(e) {
+    const wrap = document.getElementById('co-team-dropdown-wrap');
+    const panel = document.getElementById('co-team-dropdown-panel');
+    const chev = document.getElementById('co-team-dropdown-chevron');
+    if (wrap && panel && !wrap.contains(e.target)) {
+        panel.classList.add('hidden');
+        if (chev) chev.classList.remove('rotate-180');
+    }
+});
 
 // Initialize prices on page load
 recalculatePrices();

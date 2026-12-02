@@ -3,6 +3,7 @@ require_once 'session_config.php';
 session_start();
 require_once 'db.php';
 require_once 'logo_helper.php';
+require_once 'csrf_helper.php';
 
 // Redirect if already logged in
 if (isset($_SESSION['user_id'])) {
@@ -40,7 +41,6 @@ if (empty($token)) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $user) {
-    require_once 'csrf_helper.php';
     csrf_require();
     $password = $_POST['password'] ?? '';
     $confirm_password = $_POST['confirm_password'] ?? '';

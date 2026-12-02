@@ -21,11 +21,13 @@ require_once 'rating_helper.php';
 try {
     $stmt = $pdo->prepare("
         SELECT b.id, b.ground_id, b.slot_date, b.slot_hour, b.price, b.amount_paid,
-               b.booking_type, b.status, b.challenger_team_name, b.opponent_id,
+               b.booking_type, b.status, b.challenger_team_name, b.opponent_id, b.challenged_user_id,
                b.challenge_message, b.created_at,
-               g.title AS ground_title, g.sport_type, g.address
+               g.title AS ground_title, g.sport_type, g.address,
+               cu.name AS challenged_user_name
         FROM bookings b
         JOIN grounds g ON g.id = b.ground_id
+        LEFT JOIN users cu ON cu.id = COALESCE(b.opponent_id, b.challenged_user_id)
         WHERE b.booked_by = ?
         ORDER BY b.slot_date DESC, b.slot_hour DESC
     ");
@@ -389,6 +391,11 @@ body { font-family: 'Inter', sans-serif; background: #f8fafc; }
               <div class="text-xs text-blue-600 font-medium mt-0.5 flex items-center gap-1">
                 <svg class="w-3 h-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
                  Accepted challenge from <span class="font-bold"><?php echo htmlspecialchars($bk['challenger_name'] ?? 'Unknown'); ?></span>
+              </div>
+              <?php elseif ($bk['booking_type'] === 'team_challenge' && (!empty($bk['challenged_user_name']) || !empty($bk['challenger_team_name']))): ?>
+              <div class="text-xs text-orange-600 font-medium mt-0.5 flex items-center gap-1">
+                <svg class="w-3 h-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                 Challenged: <span class="font-bold"><?php echo htmlspecialchars(!empty($bk['challenged_user_name']) ? $bk['challenged_user_name'] : $bk['challenger_team_name']); ?></span>
               </div>
               <?php elseif ($bk['challenger_team_name']): ?>
               <div class="text-xs text-orange-600 font-medium mt-0.5 flex items-center gap-1">
@@ -1151,6 +1158,7 @@ const mhAllBookings = <?php echo json_encode(array_map(function($bk) use ($statu
         'status' => $bk['status'], 'booking_type' => $bk['booking_type'],
         'role' => $bk['role'], 'challenger_name' => $bk['challenger_name'] ?? '',
         'challenger_team_name' => $bk['challenger_team_name'] ?? '',
+        'challenged_user_name' => $bk['challenged_user_name'] ?? '',
         'challenger_city' => $bk['challenger_city'] ?? '',
         'challenge_message' => $bk['challenge_message'] ?? '',
         'address' => $bk['address'] ?? '',
@@ -1179,6 +1187,12 @@ const bookingTypeSvgMap = {
 };
 const starSvg = '<svg class="w-3.5 h-3.5 text-amber-400" fill="currentColor" viewBox="0 0 20 20"><path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z"/></svg>';
 
+function escMhHtml(str) {
+    const d = document.createElement('div');
+    d.textContent = str || '';
+    return d.innerHTML;
+}
+
 function mhBuildRow(bk) {
     const sport = (bk.sport_type || '').toLowerCase();
     const sportSvg = sportSvgMap[sport] || '<svg class="w-5 h-5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><circle cx="12" cy="12" r="10"/></svg>';
@@ -1187,11 +1201,14 @@ function mhBuildRow(bk) {
 
     let infoHtml = '';
     if (bk.role === 'opponent' && bk.status === 'challenge_pending') {
-        infoHtml = `<div class="text-xs text-orange-600 font-medium mt-0.5 flex items-center gap-1"><svg class="w-3 h-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>Team Challenge from <strong>${bk.challenger_name||'Unknown'}</strong> — awaiting your acceptance</div>`;
+        infoHtml = `<div class="text-xs text-orange-600 font-medium mt-0.5 flex items-center gap-1"><svg class="w-3 h-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>Team Challenge from <strong>${escMhHtml(bk.challenger_name||'Unknown')}</strong> — awaiting your acceptance</div>`;
     } else if (bk.role === 'opponent') {
-        infoHtml = `<div class="text-xs text-blue-600 font-medium mt-0.5 flex items-center gap-1"><svg class="w-3 h-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>Accepted challenge from <strong>${bk.challenger_name||'Unknown'}</strong></div>`;
+        infoHtml = `<div class="text-xs text-blue-600 font-medium mt-0.5 flex items-center gap-1"><svg class="w-3 h-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>Accepted challenge from <strong>${escMhHtml(bk.challenger_name||'Unknown')}</strong></div>`;
+    } else if (bk.booking_type === 'team_challenge' && (bk.challenged_user_name || bk.challenger_team_name)) {
+        const oppLabel = escMhHtml(bk.challenged_user_name || bk.challenger_team_name);
+        infoHtml = `<div class="text-xs text-orange-600 font-medium mt-0.5 flex items-center gap-1"><svg class="w-3 h-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>Challenged: <strong>${oppLabel}</strong></div>`;
     } else if (bk.challenger_team_name) {
-        infoHtml = `<div class="text-xs text-orange-600 font-medium mt-0.5 flex items-center gap-1"><svg class="w-3 h-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>Challenged: <strong>${bk.challenger_team_name}</strong></div>`;
+        infoHtml = `<div class="text-xs text-orange-600 font-medium mt-0.5 flex items-center gap-1"><svg class="w-3 h-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>Challenged: <strong>${escMhHtml(bk.challenger_team_name)}</strong></div>`;
     }
     if (bk.challenge_message) {
         infoHtml += `<div class="mt-2 text-xs bg-amber-50 border border-amber-200/80 text-amber-900 px-3 py-1.5 rounded-lg flex items-start gap-1.5 max-w-md"><svg class="w-3.5 h-3.5 text-amber-500 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg><span class="italic font-medium">"${bk.challenge_message}"</span></div>`;

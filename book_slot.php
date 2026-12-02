@@ -112,6 +112,42 @@ $remaining_reviews = array_slice($current_ground_reviews, 1);
 $selected_date = $_GET['date'] ?? date('Y-m-d');
 if ($selected_date < date('Y-m-d')) $selected_date = date('Y-m-d');
 
+// Preselected Team Challenge context (e.g., from challenge_team.php -> explore.php -> book_slot.php)
+$preselected_booking_type = trim($_GET['booking_type'] ?? ($_GET['type'] ?? ''));
+$preselected_team_id      = intval($_GET['challenged_user_id'] ?? ($_GET['challenge_team_id'] ?? 0));
+
+// Fetch ALL active teams/players for Team Challenge searchable dropdown
+$challenge_teams = [];
+try {
+    $tStmt = $pdo->prepare("
+        SELECT u.id, u.name, u.city,
+               COUNT(CASE WHEN (ms.team_a_user = u.id AND ms.score_a = 1) OR (ms.team_b_user = u.id AND ms.score_b = 1) THEN 1 END) AS won,
+               COUNT(CASE WHEN ms.team_a_user = u.id OR ms.team_b_user = u.id THEN 1 END) AS played
+        FROM users u
+        LEFT JOIN match_scores ms ON (ms.team_a_user = u.id OR ms.team_b_user = u.id)
+        WHERE u.current_role IN ('Player', 'Owner') AND u.status = 'Active' AND u.id != ?
+        GROUP BY u.id, u.name, u.city
+        ORDER BY u.name ASC
+    ");
+    $tStmt->execute([$user_id]);
+    $challenge_teams = $tStmt->fetchAll();
+} catch (Exception $e) {
+    $challenge_teams = [];
+}
+
+$preselected_team = null;
+if ($preselected_team_id > 0) {
+    foreach ($challenge_teams as $ct) {
+        if (intval($ct['id']) === $preselected_team_id) {
+            $preselected_team = $ct;
+            break;
+        }
+    }
+}
+if ($preselected_team) {
+    $preselected_booking_type = 'team_challenge';
+}
+
 // Build slots list with real statuses
 $slots = [];
 if ($selected_ground) {
@@ -451,6 +487,29 @@ body { background: #f5f6fa; }
   <main class="flex-1 min-w-0">
     <h1 class="text-xl font-bold text-gray-800">Book a Slot</h1>
     <p class="text-sm text-gray-400 mt-0.5 mb-5">Select your preferred venue, date and time</p>
+
+    <?php if ($preselected_team): ?>
+    <div id="preselected-team-banner" class="mb-4 max-w-2xl bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-xl p-4 shadow-md flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center font-extrabold text-sm flex-shrink-0">
+          <?php echo strtoupper(substr(trim($preselected_team['name']), 0, 2)); ?>
+        </div>
+        <div class="min-w-0">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-orange-100">Team Challenge · Step 2 of 3</div>
+          <div class="font-extrabold text-sm sm:text-base truncate">
+            Challenging <?php echo htmlspecialchars($preselected_team['name']); ?>
+            <?php if (!empty($preselected_team['city'])): ?>
+              <span class="font-normal text-xs opacity-90">(<?php echo htmlspecialchars($preselected_team['city']); ?>)</span>
+            <?php endif; ?>
+          </div>
+          <div class="text-xs text-orange-50 mt-0.5">Select your date and available time slot(s) below</div>
+        </div>
+      </div>
+      <a href="book_slot.php?ground=<?php echo $selected_ground_id; ?>&date=<?php echo urlencode($selected_date); ?>" class="text-xs font-bold bg-white/20 hover:bg-white/30 text-white px-3 py-1.5 rounded-lg transition-colors flex-shrink-0">
+        Cancel
+      </a>
+    </div>
+    <?php endif; ?>
 
     <!-- Legend -->
     <div class="flex flex-wrap items-center gap-3 mb-4 text-[11px] font-semibold text-gray-500">
@@ -897,7 +956,7 @@ body { background: #f5f6fa; }
           </div>
 
           <!-- Challenge a Specific Team -->
-          <div class="choice-card" onclick="selectBookingType('team_challenge', this)">
+          <div id="choice-team-challenge" class="choice-card" onclick="selectBookingType('team_challenge', this)">
             <div class="flex items-start gap-3">
               <div class="w-10 h-10 rounded-xl bg-orange-100 flex items-center justify-center flex-shrink-0">
                 <svg class="h-5 w-5 text-orange-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
@@ -912,6 +971,82 @@ body { background: #f5f6fa; }
               </div>
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- Team Selector Dropdown with Search (shown when Challenge a Specific Team is selected) -->
+      <div id="team-picker-section" class="hidden bg-orange-50/70 border border-orange-200 rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <label class="text-xs font-bold uppercase tracking-wider text-orange-800 flex items-center gap-1.5">
+            <svg class="w-4 h-4 text-orange-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+            Select Opponent Team
+          </label>
+          <span class="text-[10px] font-semibold text-orange-700 bg-orange-100 px-2 py-0.5 rounded-full"><?php echo count($challenge_teams); ?> teams available</span>
+        </div>
+
+        <!-- Dropdown Trigger -->
+        <div class="relative" id="modal-team-dropdown-wrap">
+          <button type="button" id="team-dropdown-btn" onclick="toggleTeamDropdown()"
+                  class="w-full bg-white border-2 border-orange-200 hover:border-orange-400 rounded-xl px-3.5 py-2.5 text-left text-xs sm:text-sm flex items-center justify-between gap-2 focus:outline-none focus:ring-2 focus:ring-orange-400 transition-colors cursor-pointer">
+            <span id="team-dropdown-label" class="font-semibold text-slate-500 truncate">-- Select a team to challenge --</span>
+            <svg id="team-dropdown-chevron" class="w-4 h-4 text-slate-400 flex-shrink-0 transition-transform duration-150" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+          </button>
+
+          <!-- Searchable Dropdown Panel -->
+          <div id="team-dropdown-panel" class="hidden mt-1.5 bg-white border border-orange-200 rounded-xl shadow-lg overflow-hidden">
+            <!-- Search Tab -->
+            <div class="p-2 border-b border-slate-100 bg-slate-50">
+              <div class="relative">
+                <input type="text" id="modal-team-search" placeholder="Search team by name or city…"
+                       oninput="filterModalTeams(this.value)"
+                       class="w-full pl-8 pr-3 py-2 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-orange-400 focus:border-orange-400">
+                <svg class="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+              </div>
+            </div>
+
+            <!-- Teams List -->
+            <div id="modal-team-options" class="max-h-48 overflow-y-auto divide-y divide-slate-100">
+              <?php if (empty($challenge_teams)): ?>
+                <div class="p-4 text-center text-xs text-slate-400">No active teams found.</div>
+              <?php else: ?>
+                <?php foreach ($challenge_teams as $ct):
+                  $ctCity = !empty($ct['city']) ? $ct['city'] : 'General';
+                  $ctInit = strtoupper(substr(trim($ct['name']), 0, 2));
+                ?>
+                <button type="button"
+                        class="modal-team-option w-full px-3.5 py-2.5 text-left hover:bg-orange-50 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                        data-id="<?php echo intval($ct['id']); ?>"
+                        data-name="<?php echo htmlspecialchars($ct['name'], ENT_QUOTES, 'UTF-8'); ?>"
+                        data-city="<?php echo htmlspecialchars($ctCity, ENT_QUOTES, 'UTF-8'); ?>"
+                        data-search="<?php echo htmlspecialchars(strtolower($ct['name'] . ' ' . $ctCity), ENT_QUOTES, 'UTF-8'); ?>"
+                        onclick="selectModalTeam(<?php echo intval($ct['id']); ?>, <?php echo htmlspecialchars(json_encode($ct['name']), ENT_QUOTES, 'UTF-8'); ?>, <?php echo htmlspecialchars(json_encode($ctCity), ENT_QUOTES, 'UTF-8'); ?>)">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <div class="w-8 h-8 rounded-lg bg-orange-100 text-orange-700 font-bold text-xs flex items-center justify-center flex-shrink-0">
+                      <?php echo $ctInit; ?>
+                    </div>
+                    <div class="min-w-0">
+                      <div class="font-bold text-xs text-slate-800 truncate"><?php echo htmlspecialchars($ct['name']); ?></div>
+                      <div class="text-[11px] text-slate-500 truncate"><?php echo htmlspecialchars($ctCity); ?></div>
+                    </div>
+                  </div>
+                  <span class="text-[10px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full flex-shrink-0">
+                    <?php echo intval($ct['won']); ?>W · <?php echo intval($ct['played']); ?>P
+                  </span>
+                </button>
+                <?php endforeach; ?>
+              <?php endif; ?>
+            </div>
+            <div id="modal-team-empty" class="hidden p-4 text-center text-xs text-slate-400">
+              No matching teams found.
+            </div>
+          </div>
+        </div>
+
+        <!-- Optional Challenge Message -->
+        <div>
+          <label for="modal-challenge-message" class="block text-[11px] font-semibold text-slate-700 mb-1">Challenge Message (optional)</label>
+          <input type="text" id="modal-challenge-message" maxlength="200" placeholder="Game on! See you on the field"
+                 class="w-full bg-white border border-orange-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400">
         </div>
       </div>
 
@@ -1018,6 +1153,17 @@ let livePollInterval    = null;
 let holdSeconds         = 600;
 let selectedType        = null;
 let isModalOpen         = false;
+
+// Preselected Team Challenge State
+const preselectedTeam = <?php echo json_encode($preselected_team ? [
+    'id'   => intval($preselected_team['id']),
+    'name' => $preselected_team['name'],
+    'city' => !empty($preselected_team['city']) ? $preselected_team['city'] : 'General',
+] : null); ?>;
+const preselectedBookingType = <?php echo json_encode($preselected_booking_type); ?>;
+let selectedChallengedUserId   = preselectedTeam ? preselectedTeam.id : 0;
+let selectedChallengedTeamName = preselectedTeam ? preselectedTeam.name : '';
+let selectedChallengedTeamCity = preselectedTeam ? preselectedTeam.city : '';
 
 // Grounds Data & Reviews Maps
 const groundsDataMap   = <?php echo json_encode($grounds_js_map); ?>;
@@ -1504,6 +1650,15 @@ function openModal() {
   document.getElementById('team-price-label').textContent   = 'Your share: ' + formatNum(quarter) + ' PKR (25%)';
 
   showStep(1);
+  if (preselectedTeam) {
+    selectModalTeam(preselectedTeam.id, preselectedTeam.name, preselectedTeam.city, true);
+    const tcCard = document.getElementById('choice-team-challenge');
+    if (tcCard) selectBookingType('team_challenge', tcCard);
+  } else {
+    resetModalTeamPicker();
+    const picker = document.getElementById('team-picker-section');
+    if (picker) picker.classList.add('hidden');
+  }
   document.getElementById('booking-modal-overlay').classList.add('open');
 
   // Compute live remaining seconds from the currently selected slots
@@ -1643,8 +1798,12 @@ function onGroundChanged(newGroundId) {
   // Update venue photo, description and reviews showcase
   updateVenueShowcase(currentGroundId);
 
-  // Update URL seamlessly
-  history.pushState(null, '', `book_slot.php?ground=${currentGroundId}&date=${currentDate}`);
+  // Update URL seamlessly (preserving team challenge context if active)
+  let newUrl = `book_slot.php?ground=${currentGroundId}&date=${currentDate}`;
+  if (preselectedTeam) {
+    newUrl += `&booking_type=team_challenge&challenged_user_id=${preselectedTeam.id}`;
+  }
+  history.pushState(null, '', newUrl);
   fetchSlotsLive(currentGroundId, currentDate, true);
 }
 
@@ -1659,8 +1818,12 @@ function onDateChanged(newDate) {
     dateLabel.textContent = d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   }
 
-  // Update URL seamlessly
-  history.pushState(null, '', `book_slot.php?ground=${currentGroundId}&date=${currentDate}`);
+  // Update URL seamlessly (preserving team challenge context if active)
+  let newUrl = `book_slot.php?ground=${currentGroundId}&date=${currentDate}`;
+  if (preselectedTeam) {
+    newUrl += `&booking_type=team_challenge&challenged_user_id=${preselectedTeam.id}`;
+  }
+  history.pushState(null, '', newUrl);
   fetchSlotsLive(currentGroundId, currentDate, true);
 }
 
@@ -1762,19 +1925,131 @@ function showStep(n) {
   document.getElementById('s2-venue-due').textContent = formatNum(venueDue) + ' PKR';
 }
 
+function updateStep1ProceedButton() {
+  const btn = document.getElementById('step1-next-btn');
+  if (!btn) return;
+  if (!selectedType) {
+    btn.disabled = true;
+    btn.innerHTML = `<span>Select Booking Type to Proceed</span> <svg class="w-4 h-4 ml-1 opacity-70" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>`;
+    return;
+  }
+  if (selectedType === 'team_challenge' && (!selectedChallengedUserId || selectedChallengedUserId <= 0)) {
+    btn.disabled = true;
+    btn.innerHTML = `<span>Select a Team to Proceed</span> <svg class="w-4 h-4 ml-1 opacity-70" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>`;
+    return;
+  }
+  btn.disabled = false;
+  let typeName = 'Direct Booking';
+  if (selectedType === 'open_challenge') typeName = 'Open Challenge';
+  if (selectedType === 'team_challenge') typeName = 'Team Challenge';
+  btn.innerHTML = `<span>Proceed to Checkout (${typeName})</span> <svg class="w-4 h-4 ml-1.5 inline" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>`;
+}
+
 function selectBookingType(type, el) {
   selectedType = type;
   document.querySelectorAll('.choice-card').forEach(c => c.classList.remove('selected'));
   el.classList.add('selected');
-  const btn = document.getElementById('step1-next-btn');
-  if (btn) {
-    btn.disabled = false;
-    let typeName = 'Direct Booking';
-    if (type === 'open_challenge') typeName = 'Open Challenge';
-    if (type === 'team_challenge') typeName = 'Team Challenge';
-    btn.innerHTML = `<span>Proceed to Checkout (${typeName})</span> <svg class="w-4 h-4 ml-1.5 inline" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>`;
+
+  const picker = document.getElementById('team-picker-section');
+  if (picker) {
+    if (type === 'team_challenge') {
+      picker.classList.remove('hidden');
+      if (!selectedChallengedUserId || selectedChallengedUserId <= 0) {
+        openTeamDropdown(true);
+      }
+      setTimeout(() => picker.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
+    } else {
+      picker.classList.add('hidden');
+      closeTeamDropdown();
+    }
+  }
+  updateStep1ProceedButton();
+}
+
+function toggleTeamDropdown() {
+  const panel = document.getElementById('team-dropdown-panel');
+  if (!panel) return;
+  if (panel.classList.contains('hidden')) {
+    openTeamDropdown(true);
+  } else {
+    closeTeamDropdown();
   }
 }
+
+function openTeamDropdown(focusSearch) {
+  const panel   = document.getElementById('team-dropdown-panel');
+  const chevron = document.getElementById('team-dropdown-chevron');
+  if (panel) panel.classList.remove('hidden');
+  if (chevron) chevron.classList.add('rotate-180');
+  if (focusSearch) {
+    const searchEl = document.getElementById('modal-team-search');
+    if (searchEl) setTimeout(() => searchEl.focus(), 50);
+  }
+}
+
+function closeTeamDropdown() {
+  const panel   = document.getElementById('team-dropdown-panel');
+  const chevron = document.getElementById('team-dropdown-chevron');
+  if (panel) panel.classList.add('hidden');
+  if (chevron) chevron.classList.remove('rotate-180');
+}
+
+function filterModalTeams(q) {
+  const query = (q || '').toLowerCase().trim();
+  const opts  = document.querySelectorAll('.modal-team-option');
+  let visible = 0;
+  opts.forEach(opt => {
+    const hay = opt.dataset.search || '';
+    const match = hay.includes(query);
+    opt.style.display = match ? '' : 'none';
+    if (match) visible++;
+  });
+  const emptyEl = document.getElementById('modal-team-empty');
+  if (emptyEl) emptyEl.classList.toggle('hidden', visible > 0);
+}
+
+function selectModalTeam(id, name, city, keepClosed) {
+  selectedChallengedUserId   = parseInt(id, 10) || 0;
+  selectedChallengedTeamName = name || '';
+  selectedChallengedTeamCity = city || '';
+
+  const labelEl = document.getElementById('team-dropdown-label');
+  if (labelEl) {
+    if (selectedChallengedUserId > 0) {
+      labelEl.className = 'font-bold text-slate-900 truncate';
+      labelEl.textContent = selectedChallengedTeamName + (selectedChallengedTeamCity ? ' (' + selectedChallengedTeamCity + ')' : '');
+    } else {
+      labelEl.className = 'font-semibold text-slate-500 truncate';
+      labelEl.textContent = '-- Select a team to challenge --';
+    }
+  }
+
+  document.querySelectorAll('.modal-team-option').forEach(opt => {
+    const isSel = parseInt(opt.dataset.id, 10) === selectedChallengedUserId;
+    opt.classList.toggle('bg-orange-50', isSel);
+  });
+
+  if (!keepClosed) {
+    closeTeamDropdown();
+  }
+  updateStep1ProceedButton();
+}
+
+function resetModalTeamPicker() {
+  selectedChallengedUserId   = 0;
+  selectedChallengedTeamName = '';
+  selectedChallengedTeamCity = '';
+  const searchEl = document.getElementById('modal-team-search');
+  if (searchEl) {
+    searchEl.value = '';
+    filterModalTeams('');
+  }
+  const msgEl = document.getElementById('modal-challenge-message');
+  if (msgEl) msgEl.value = '';
+  selectModalTeam(0, '', '', true);
+  closeTeamDropdown();
+}
+
 function proceedToStep2() { if (!selectedType) return; showStep(2); }
 function backToStep1()    { showStep(1); }
 
@@ -1786,6 +2061,22 @@ function goToCheckoutPage() {
   }
   const hours = Array.from(selectedSlots.keys());
   const type = selectedType || 'direct';
+
+  if (type === 'team_challenge') {
+    if (!selectedChallengedUserId || selectedChallengedUserId <= 0) {
+      showToast('Please select a team to challenge.', 'error');
+      openTeamDropdown(true);
+      return;
+    }
+    const chMsg = (document.getElementById('modal-challenge-message')?.value || '').trim();
+    let url = `checkout.php?ground_id=${currentGroundId}&date=${currentDate}&hours=${hours.join(',')}&type=team_challenge&challenged_user_id=${selectedChallengedUserId}`;
+    if (chMsg) {
+      url += `&challenge_message=${encodeURIComponent(chMsg)}`;
+    }
+    window.location.href = url;
+    return;
+  }
+
   window.location.href = `checkout.php?ground_id=${currentGroundId}&date=${currentDate}&hours=${hours.join(',')}&type=${type}`;
 }
 
@@ -1841,7 +2132,17 @@ document.addEventListener('click', function(e) {
     menu.classList.add('opacity-0', 'scale-95');
     setTimeout(() => menu.classList.add('hidden'), 150);
   }
+  const tdWrap = document.getElementById('modal-team-dropdown-wrap');
+  if (tdWrap && !tdWrap.contains(e.target)) {
+    closeTeamDropdown();
+  }
 });
+
+// Show URL error message if redirected back (e.g. hold expired)
+(function() {
+  const errMsg = new URLSearchParams(window.location.search).get('error');
+  if (errMsg) showToast(errMsg, 'error');
+})();
 
 function toggleMobileMenu() {
   const menu = document.getElementById('mobileNavigationMenu');

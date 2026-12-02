@@ -258,7 +258,8 @@ function formatSlotHourDisplay(int $h): string {
                         <?php 
                         $totalFull = floatval($metaData['full_price'] ?? ($bookingDetails['price'] ?? 0));
                         $paidAmt   = floatval($transaction['amount'] ?? 0);
-                        $remaining = max(0, $totalFull - $paidAmt);
+                        $bType     = $metaData['booking_type'] ?? ($bookingDetails['booking_type'] ?? 'direct');
+                        $remaining = ($bType === 'direct') ? max(0, $totalFull - $paidAmt) : max(0, $totalFull - ($paidAmt * 2));
                         if ($remaining > 0): 
                         ?>
                         <div class="flex justify-between text-amber-800 bg-amber-50/90 -mx-4 -mb-4 p-3 rounded-b-xl border-t border-amber-200">
@@ -401,7 +402,15 @@ function formatSlotHourDisplay(int $h): string {
 
                 <div class="space-y-2">
                     <?php if (($transaction['purpose'] ?? '') === 'slot_booking'): ?>
-                        <a href="checkout.php<?php echo !empty($metaData['ground_id']) ? '?ground=' . intval($metaData['ground_id']) . '&date=' . urlencode($metaData['slot_date'] ?? '') . '&hours=' . (is_array($metaData['slot_hours'] ?? null) ? implode(',', $metaData['slot_hours']) : ($metaData['slot_hour'] ?? '')) : ''; ?>" class="w-full block py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-sm transition-colors shadow-sm">
+                        <a href="checkout.php<?php
+                            if (!empty($metaData['ground_id'])) {
+                                echo '?ground=' . intval($metaData['ground_id'])
+                                   . '&date=' . urlencode($metaData['slot_date'] ?? '')
+                                   . '&hours=' . (is_array($metaData['slot_hours'] ?? null) ? implode(',', $metaData['slot_hours']) : ($metaData['slot_hour'] ?? ''))
+                                   . '&type=' . urlencode($metaData['booking_type'] ?? 'direct')
+                                   . (!empty($metaData['challenged_user_id']) ? '&challenged_user_id=' . intval($metaData['challenged_user_id']) : '');
+                            }
+                        ?>" class="w-full block py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-sm transition-colors shadow-sm">
                             Try Again on Checkout
                         </a>
                     <?php else: ?>
